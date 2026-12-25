@@ -293,7 +293,7 @@ impl Page {
             out = ui.out;
         })?;
         self.out = out;
-        self.parts(cx)?;
+        self.parts(cx, w)?;
         self.sprites(cx)?;
         match self.out.body {
             Some((area, total)) => {
@@ -322,7 +322,7 @@ impl Page {
         Ok(())
     }
 
-    fn parts(&mut self, cx: &Cx) -> Result<()> {
+    fn parts(&mut self, cx: &Cx, w: &What) -> Result<()> {
         let (k, pal, kids) = (cx.scale, &cx.st.pal, self.root.Children()?);
         let area = (self.size.w, self.size.h);
         match self.out.ring {
@@ -332,7 +332,9 @@ impl Page {
                     kids.InsertAtTop(&f.visual)?;
                     self.ring = Some(f);
                 }
-                self.ring.as_ref().unwrap().go(px(r, k), q * k, cx.motion.follow(), Duration::ZERO)?;
+                // Jump between switcher tiles so the outline never travels behind live thumbnails.
+                let motion = if matches!(w, What::Switcher) { None } else { cx.motion.follow() };
+                self.ring.as_ref().unwrap().go(px(r, k), q * k, motion, Duration::ZERO)?;
             }
             None => {
                 if let Some(f) = self.ring.take() {
