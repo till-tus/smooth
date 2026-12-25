@@ -15,7 +15,10 @@ fn tray(st: &State) -> Vec<usize> {
     st.tray.iter().enumerate().filter(|(_, i)| !i.hidden && !i.of_windows() && i.image.is_some()).map(|(i, _)| i).collect()
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
-    st.screens.iter().find(|s| s.monitor == ctx.monitor).or(st.screens.first())
+    if !st.cfg.general.brightness {
+        return None;
+    }
+    st.screens.iter().find(|s| s.monitor == ctx.monitor)
 }
 
 pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {

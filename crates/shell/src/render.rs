@@ -144,6 +144,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "switcher" => What::Switcher,
         "windows" => What::Windows("Notes".into()),
         "carried" => What::Carried(61),
+        "quick-desktop" => {
+            st.cfg.general.brightness = false;
+            What::Quick(Quick::Main)
+        }
         "quick" => What::Quick(Quick::Main),
         "wifi" => What::Quick(Quick::Wifi),
         "bluetooth" => What::Quick(Quick::Bluetooth),

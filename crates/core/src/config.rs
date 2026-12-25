@@ -138,6 +138,7 @@ pub struct General {
     pub welcomed: bool,
     /// Ask GitHub for new versions.
     pub updates: bool,
+    pub brightness: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -262,6 +263,7 @@ impl Default for General {
             week_starts_monday: true,
             welcomed: false,
             updates: true,
+            brightness: true,
         }
     }
 }
@@ -410,6 +412,11 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn brightness_is_opt_out() {
+        assert!(Config::parse("[general]\nupdates = false").general.brightness);
+        assert!(!Config::parse("[general]\nbrightness = false").general.brightness);
+    }
     #[test]
     fn round_trip() {
         let mut c = Config::default();

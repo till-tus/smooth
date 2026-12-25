@@ -1089,7 +1089,9 @@ impl App {
             return;
         }
         self.start_over();
-        let _ = self.to.light.send(power::Cmd::Refresh);
+        if self.st.cfg.general.brightness {
+            let _ = self.to.light.send(power::Cmd::Refresh);
+        }
     }
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus) = (Shown::default(), None, None, None);
@@ -1442,13 +1444,15 @@ impl App {
             What::Quick(q) => {
                 self.st.mode = power::mode();
                 self.st.plans = power::plans();
-                let _ = self.to.light.send(power::Cmd::Refresh);
                 match q {
                     Quick::Wifi | Quick::Bluetooth => {
                         self.forget_password();
                         self.after(Tick::Rescan, 0);
                     }
                     Quick::Main => {
+                        if self.st.cfg.general.brightness {
+                            let _ = self.to.light.send(power::Cmd::Refresh);
+                        }
                         let _ = self.to.net.send(net::Cmd::Refresh);
                     }
                     _ => {}

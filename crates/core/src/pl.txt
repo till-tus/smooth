@@ -8,6 +8,7 @@ Copy = Kopiuj
 Home = Panel główny
 Weather = Pogoda
 Quick settings = Szybkie ustawienia
+Show brightness slider = Pokazuj suwak jasności
 Only addresses that start with https:// work = Działają tylko adresy zaczynające się od https://
 Could not connect = Nie udało się połączyć
 Not connected = Brak połączenia
