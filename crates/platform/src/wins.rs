@@ -341,13 +341,18 @@ pub fn elevated(pid: u32) -> bool {
 
 fn is_fullscreen_window(style: WINDOW_STYLE, zoomed: bool, client: Option<RECT>, screen: RECT, game: bool) -> bool {
     // A borderless game or F11 window can retain the maximise bit and even a sizing frame.
-    // Give up the edge unless Windows reports a maximised desktop frame with a smaller client.
     if game || style.contains(WS_POPUP) || !(zoomed || style.contains(WS_MAXIMIZE)) || !(style.contains(WS_THICKFRAME) || style.contains(WS_CAPTION)) {
         return true;
     }
     let Some(c) = client else { return true };
     let (w, h) = (c.right - c.left, c.bottom - c.top);
-    w <= 0 || h <= 0 || (w >= screen.right - screen.left && h >= screen.bottom - screen.top)
+    let (sw, sh) = (screen.right - screen.left, screen.bottom - screen.top);
+    // Some maximised apps draw into the invisible resize borders beyond both screen dimensions.
+    // An exact screen-sized client can still be F11, even with a sizing frame.
+    if zoomed && style.contains(WS_THICKFRAME) && w > sw && h > sh {
+        return false;
+    }
+    w <= 0 || h <= 0 || (w >= sw && h >= sh)
 }
 
 /// The monitor a window covers completely, taskbar area included.
@@ -568,6 +573,17 @@ mod tests {
             assert!(!is_fullscreen_window(style | WS_MAXIMIZE, true, Some(DESKTOP), SCREEN, false));
             assert!(is_fullscreen_window(style | WS_MAXIMIZE, true, Some(DESKTOP), SCREEN, true));
         }
+    }
+
+    #[test]
+    fn maximised_custom_frame_can_draw_into_the_resize_borders() {
+        // ChatGPT on a 2560 x 1440 monitor.
+        let client = Some(RECT { left: 0, top: 0, right: 2574, bottom: 1452 });
+        let style = WS_MAXIMIZE | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+        assert!(!is_fullscreen_window(style, true, client, SCREEN, false));
+        assert!(is_fullscreen_window(style, true, client, SCREEN, true));
+        assert!(is_fullscreen_window(style | WS_POPUP, true, client, SCREEN, false));
+        assert!(is_fullscreen_window(WS_THICKFRAME, false, client, SCREEN, false));
     }
 
     #[test]
