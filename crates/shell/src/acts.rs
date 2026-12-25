@@ -588,16 +588,16 @@ impl App {
 
     /// The colour under the pointer, and the click that takes it.
     pub fn picked(&mut self, p: Option<(smooth_core::color::Color, i32, i32, bool)>) {
-        self.shown.tip = None;
+        self.shown.picker = None;
         self.dirty |= topic::VIEW;
-        let Some((c, _, _, taken)) = p else { return };
+        let Some((c, x, y, taken)) = p else { return };
         let hex = c.hex();
         if taken {
             self.copy(&hex);
             self.keep(StashKind::Text(hex.clone()));
             self.say(tr("Copied"), &hex);
         } else {
-            self.cursor_tip(hex);
+            self.cursor_tip(hex, x, y);
         }
     }
 
