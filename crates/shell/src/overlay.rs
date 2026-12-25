@@ -503,8 +503,9 @@ impl Overlay {
         let mut v: Vec<_> = vec![];
         if self.side != Side::Here && !self.kept_off {
             // A thread at the edge brings the bar back.
-            let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - 2 } else { 0 };
-            v.push((0, y, self.m.w, y + 2, 0));
+            let strip = (2.0 * k).round().max(2.0) as i32;
+            let y = if st.cfg.bar.edge == Edge::Bottom { self.m.h - strip } else { 0 };
+            v.push((0, y, self.m.w, y + strip, 0));
         }
         let resting: Vec<Rect> = self.bar.iter().filter(|b| self.side.shows(b.0) && matches!(b.1.what, What::Island(_))).map(|b| b.1.rect).collect();
         for r in resting {
@@ -663,6 +664,9 @@ impl Overlay {
         if side == Side::Gone {
             // Gone from the screen altogether, so the system can hand it to the video or the game.
             self.hide_at = Some(Instant::now() + time + Duration::from_millis(60));
+            if !self.kept_off {
+                win::raise(self.input);
+            }
         } else if was == Side::Gone {
             self.wake();
         }
@@ -809,6 +813,8 @@ impl Overlay {
     pub fn raise(&self) {
         if self.side != Side::Gone {
             win::raise(self.show);
+            win::raise(self.input);
+        } else if !self.kept_off {
             win::raise(self.input);
         }
     }
