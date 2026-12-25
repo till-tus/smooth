@@ -202,8 +202,14 @@ impl App {
                 let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
                 self.dismiss(id);
                 if let Some(n) = note.filter(|n| !n.aumid.is_empty()) {
-                    self.app(&self.st.sender(&n));
-                    self.close(false);
+                    // Keep the sender's active window instead of toggling or cycling it like a bar click.
+                    let sender = self.st.sender(&n);
+                    let windows = self.windows_of(&sender);
+                    if let Some(&h) = windows.iter().find(|&&h| h == self.st.active).or(windows.first()) {
+                        self.act(Act::Window(h), at);
+                    } else {
+                        self.launch(sender, false);
+                    }
                 }
             }
             Act::NoteDismiss(id) => self.dismiss(id),
