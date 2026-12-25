@@ -150,8 +150,10 @@ pub struct Overlay {
     cargo: Option<Surface>,
     target: Option<[Frame; 2]>,
     leaving: Vec<(Surface, Option<Carrier>)>,
-    /// Pictures on their way to the pill or into a program, and when they are there.
-    flights: Vec<(ContainerVisual, Instant)>,
+    /// Drag previews fading out after a drop, and when to remove them.
+    fading_drags: Vec<(ContainerVisual, Instant)>,
+    /// Only one screenshot can own the pill. Fading clipboard drags are independent.
+    shot_flight: Option<ContainerVisual>,
     /// What is being dragged out of the stash.
     held: Option<Held>,
     region: Vec<(i32, i32, i32, i32, i32)>,
@@ -215,7 +217,8 @@ impl Overlay {
             cargo: None,
             target: None,
             leaving: vec![],
-            flights: vec![],
+            fading_drags: vec![],
+            shot_flight: None,
             held: None,
             region: vec![],
             side: Side::Here,
@@ -747,11 +750,19 @@ impl Overlay {
         if !time.is_zero() {
             let _ = v.leave(motion.retreat(), time);
         }
-        self.flights.push((v.root, Instant::now() + time));
+        self.fading_drags.push((v.root, Instant::now() + time));
+    }
+    pub fn end_flight(&mut self) -> bool {
+        let Some(v) = self.shot_flight.take() else { return false };
+        let _ = self.panels.Children().and_then(|c| c.Remove(&v));
+        true
     }
     /// The picture of a screenshot flies from the pointer into the pill. Says when it is there; `None`
     /// if it cannot go.
     pub fn fly(&mut self, st: &State, motion: Motion, f: &Flight) -> Option<Duration> {
+        if st.pill() != Pill::Shot {
+            return None;
+        }
         let (b, at) = (&f.picture, f.at);
         let time = motion.flight();
         let k = self.scale;
@@ -764,7 +775,7 @@ impl Overlay {
         let from = rect(on(at.0 - self.m.x, w, self.m.w), on(at.1 - self.m.y, h, self.m.h), w, h);
         let v = smooth_compose::play::fly(&self.gfx, b, k, from, to, views::bar::SHOT_ROUND * k, f.fresh, time).ok()?;
         self.panels.Children().and_then(|c| c.InsertAtTop(&v)).ok()?;
-        self.flights.push((v, Instant::now() + time));
+        self.shot_flight = Some(v);
         Some(time)
     }
     /// Something has landed in an island: it gives way for a moment.
@@ -809,13 +820,13 @@ impl Overlay {
         }
         soon(self.thumbs_at);
         let panels = &self.panels;
-        self.flights.retain(|(v, t)| {
+        self.fading_drags.retain(|(v, t)| {
             if now >= *t {
                 let _ = panels.Children().and_then(|c| c.Remove(v));
             }
             now < *t
         });
-        soon(self.flights.iter().map(|f| f.1).min());
+        soon(self.fading_drags.iter().map(|f| f.1).min());
         if self.hide_at.is_some_and(|t| now >= t) {
             self.hide_at = None;
             win::visible(self.show, false);

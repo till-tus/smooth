@@ -100,7 +100,12 @@ impl App {
     }
     fn moved(&mut self, h: isize, x: i32, y: i32) {
         let Some(n) = self.index(h) else { return };
-        self.last = (self.screens[n].m.x + x, self.screens[n].m.y + y);
+        let pos = (self.screens[n].m.x + x, self.screens[n].m.y + y);
+        self.last = pos;
+        if self.switch_cursor.is_some() && pointer_moved(&mut self.switch_cursor, pos) && matches!(self.hover, Some((_, Slot::Sheet, _))) {
+            // Re-evaluate hover if a synthetic move already cached the spot under the still cursor.
+            self.hover = None;
+        }
         if matches!(self.grab, Grab::Window) {
             return self.haul();
         }
@@ -253,11 +258,13 @@ impl App {
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
         win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
-        // Pointing chooses in the switcher.
+        // Pointing chooses in the switcher only after the cursor has moved.
         if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
-            if let Some(i) = self.st.switch.iter().position(|x| x == w).filter(|i| *i != self.st.selected) {
-                self.st.selected = i;
-                self.dirty |= topic::VIEW;
+            if self.switch_cursor.is_none() {
+                if let Some(i) = self.st.switch.iter().position(|x| x == w).filter(|i| *i != self.st.selected) {
+                    self.st.selected = i;
+                    self.dirty |= topic::VIEW;
+                }
             }
         }
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
@@ -358,6 +365,10 @@ impl App {
             return;
         };
         let place = place.unwrap();
+        // A tray right-click hands focus over on release, after the click is confirmed.
+        if button != Button::Right || !matches!(spot.alt, Act::TrayMenu(_)) {
+            self.resume_tray_input(h);
+        }
         // Using a panel that opened by itself makes it stay, and gives it the keyboard.
         if self.soft && button == Button::Left && matches!(spot.act, Act::Field(_)) {
             self.keep_open(h);
@@ -874,6 +885,7 @@ impl App {
         if let Some((w, slot, p)) = f {
             if let Some(n) = self.index(w) {
                 let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.focus(cx, &s.what.clone(), Some(p)));
+                self.focus_name = self.screens[n].spot(slot, p).map(|s| s.0.label.clone()).unwrap_or_default();
             }
         }
         crate::uia::focused(self);
@@ -900,8 +912,12 @@ impl App {
     pub fn check_focus(&mut self) {
         // A list changed under its chrome: a place kept by number would be another control.
         let swapped: Vec<(isize, Slot)> = self.screens.iter_mut().flat_map(|s| s.swapped().into_iter().map(move |slot| (s.input, slot))).collect();
-        if self.focus.is_some_and(|f| swapped.contains(&(f.0, f.1))) {
-            self.show_focus(None);
+        if let Some((w, slot, p)) = self.focus.filter(|f| swapped.contains(&(f.0, f.1))) {
+            // The tab that was pressed is still there, and the keyboard goes on from it.
+            let name = self.index(w).and_then(|n| self.screens[n].spot(slot, p)).map(|s| s.0.label.as_str());
+            if name != Some(self.focus_name.as_str()) {
+                self.show_focus(None);
+            }
         }
         if self.hover.is_some_and(|h| swapped.contains(&(h.0, h.1))) {
             self.hover = None;
@@ -1163,6 +1179,17 @@ fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<P
     spots.find_map(|(p, a)| matches!(a, Act::Tray(_)).then_some(p))
 }
 
+fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
+    match *origin {
+        Some(start) if (at.0 - start.0).abs().max((at.1 - start.1).abs()) <= 4 => false,
+        Some(_) => {
+            *origin = None;
+            true
+        }
+        None => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1173,5 +1200,16 @@ mod tests {
         assert_eq!(first_tray(controls.into_iter()), None);
         let icons = [(Place::Chrome(1), &Act::Tray(3)), (Place::Chrome(2), &Act::Tray(6))];
         assert_eq!(first_tray(controls.into_iter().chain(icons)), Some(Place::Chrome(1)));
+    }
+
+    #[test]
+    fn switcher_ignores_still_cursor_until_it_moves() {
+        let mut origin = Some((500, 300));
+        assert!(!pointer_moved(&mut origin, (500, 300)));
+        assert!(!pointer_moved(&mut origin, (504, 297)));
+        assert_eq!(origin, Some((500, 300)));
+        assert!(pointer_moved(&mut origin, (505, 300)));
+        assert_eq!(origin, None);
+        assert!(pointer_moved(&mut origin, (500, 300)));
     }
 }

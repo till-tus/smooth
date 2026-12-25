@@ -196,7 +196,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
                 let s = ui.spot(q, &tip, 11.0, Act::Tray(*i));
                 s.alt = Act::TrayMenu(*i);
                 s.tip = Some(tip);
-                ui.picture(&IconRef::File(format!("tray:{i}")), q.center(20.0, 20.0));
+                ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
             }
         }
         a.cut_top(8.0);

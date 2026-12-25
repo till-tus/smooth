@@ -1,5 +1,5 @@
 //! Open windows: which there are, whose they are, and what can be done with them.
-use crate::util::{file_stem, hwnd, id, process_path, text};
+use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, text};
 use crate::Post;
 use smooth_core::layout::land;
 use smooth_core::{rect, Rect};
@@ -13,6 +13,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::EnhancedStorage::*;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::HiDpi::*;
@@ -63,6 +64,15 @@ pub fn title(h: isize) -> String {
     String::from_utf16_lossy(&b[..n.max(0) as usize])
 }
 
+/// A transparent window that lets clicks through.
+fn click_through(ex: WINDOW_EX_STYLE) -> bool {
+    ex.contains(WS_EX_TRANSPARENT | WS_EX_LAYERED)
+}
+/// Overlays that never take focus or clicks do not count as full-screen apps.
+fn overlay_style(ex: WINDOW_EX_STYLE) -> bool {
+    click_through(ex) || ex.contains(WS_EX_NOACTIVATE)
+}
+
 /// Would the taskbar show it?
 fn on_taskbar(h: HWND) -> bool {
     unsafe {
@@ -70,6 +80,9 @@ fn on_taskbar(h: HWND) -> bool {
             return false;
         }
         let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
+        if click_through(ex) {
+            return false;
+        }
         let forced = ex.contains(WS_EX_APPWINDOW);
         if !forced && (ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid())) {
             return false;
@@ -353,6 +366,10 @@ pub fn fullscreen_for(h: isize, game: bool) -> Option<isize> {
         if pid == GetCurrentProcessId() {
             return None;
         }
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32);
+        if overlay_style(ex) {
+            return None;
+        }
         let mut r = RECT::default();
         GetWindowRect(w, &mut r).ok()?;
         let m = MonitorFromWindow(w, MONITOR_DEFAULTTONULL);
@@ -394,11 +411,31 @@ pub fn reaches(h: isize, monitor: isize, (l, t, r, b): (i32, i32, i32, i32)) -> 
 pub fn game_running() -> bool {
     unsafe { SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN) }
 }
+/// Windows keeps a list of the games it has seen, for its Game Bar and Game Mode. It knows those that come from no shop
+/// and those that fill the screen with an ordinary window. `exe` is a full path in small letters.
+pub fn listed_game(exe: &str) -> bool {
+    const LIST: &str = r"System\GameConfigStore\Children";
+    /// A game started for the first time may join the list a moment later, so a no is asked about again.
+    const AGAIN: Duration = Duration::from_secs(5);
+    thread_local!(static LAST: RefCell<(String, bool, Option<Instant>)> = const { RefCell::new((String::new(), false, None)) });
+    if exe.is_empty() {
+        return false;
+    }
+    LAST.with_borrow_mut(|last| {
+        if last.0 != exe || !last.1 && last.2.is_none_or(|t| t.elapsed() > AGAIN) {
+            let yes = reg_keys(HKEY_CURRENT_USER, LIST).iter().any(|k| reg_text(HKEY_CURRENT_USER, &format!("{LIST}\\{k}"), "MatchedExeFullPath").is_some_and(|p| p.to_lowercase() == exe));
+            *last = (exe.into(), yes, Some(Instant::now()));
+        }
+        last.1
+    })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
     /// Something appeared, disappeared, moved between desktops or was minimised.
     List,
+    /// Another process took the foreground.
+    Foreground,
     /// The window in front moved or changed size; only with `FOLLOW`.
     Moved,
     /// A taskbar window of Explorer was shown.
@@ -424,7 +461,10 @@ pub fn watch(post: Post<Change>) {
             return;
         }
         let what = match ev {
-            EVENT_SYSTEM_FOREGROUND => return follow(h),
+            EVENT_SYSTEM_FOREGROUND => {
+                follow(h);
+                Change::Foreground
+            }
             EVENT_SYSTEM_MOVESIZEEND if !FOLLOW.load(Relaxed) => return,
             EVENT_SYSTEM_MOVESIZEEND => Change::Moved,
             EVENT_OBJECT_LOCATIONCHANGE => {
@@ -549,5 +589,33 @@ mod tests {
         assert!(is_fullscreen_window(WS_THICKFRAME, false, Some(DESKTOP), SCREEN, false));
         assert!(is_fullscreen_window(WS_THICKFRAME, true, None, SCREEN, false));
         assert!(is_fullscreen_window(WS_THICKFRAME, true, Some(RECT::default()), SCREEN, false));
+    }
+
+    #[test]
+    fn a_program_windows_never_saw_as_a_game_is_not_listed() {
+        assert!(!listed_game(""));
+        assert!(!listed_game(r"c:\windows\explorer.exe"));
+    }
+    #[test]
+    #[ignore = "needs a computer that has played something"]
+    fn games_windows_has_seen_are_listed() {
+        let list = r"System\GameConfigStore\Children";
+        let all: Vec<_> = reg_keys(HKEY_CURRENT_USER, list).iter().filter_map(|k| reg_text(HKEY_CURRENT_USER, &format!("{list}\\{k}"), "MatchedExeFullPath")).collect();
+        assert!(!all.is_empty());
+        for p in all {
+            assert!(listed_game(&p.to_lowercase()), "{p}");
+        }
+    }
+    #[test]
+    fn click_through_and_overlay_styles() {
+        assert!(click_through(WS_EX_TRANSPARENT | WS_EX_LAYERED));
+        assert!(click_through(WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOPMOST));
+        assert!(!click_through(WS_EX_TRANSPARENT));
+        assert!(!click_through(WS_EX_LAYERED));
+        assert!(!click_through(WINDOW_EX_STYLE(0)));
+        assert!(overlay_style(WS_EX_TRANSPARENT | WS_EX_LAYERED));
+        assert!(overlay_style(WS_EX_NOACTIVATE));
+        assert!(!overlay_style(WS_EX_TOOLWINDOW));
+        assert!(!overlay_style(WS_EX_TOPMOST));
     }
 }

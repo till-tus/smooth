@@ -139,17 +139,18 @@ fn traffic() -> (u64, u64) {
     }
 }
 
-pub fn disks() -> Vec<Disk> {
+/// The letters of the disks that are built in, or behave like it.
+pub(crate) fn fixed() -> Vec<char> {
     const FIXED: u32 = 3;
     let mask = unsafe { GetLogicalDrives() };
-    (0..26u32)
-        .filter(|i| mask & (1 << i) != 0)
-        .filter_map(|i| unsafe {
-            let letter = (b'A' + i as u8) as char;
+    let letters = (0..26u32).filter(|i| mask & (1 << i) != 0).map(|i| (b'A' + i as u8) as char);
+    letters.filter(|l| unsafe { GetDriveTypeW(&HSTRING::from(format!("{l}:\\"))) == FIXED }).collect()
+}
+pub fn disks() -> Vec<Disk> {
+    fixed()
+        .into_iter()
+        .filter_map(|letter| unsafe {
             let root = HSTRING::from(format!("{letter}:\\"));
-            if GetDriveTypeW(&root) != FIXED {
-                return None;
-            }
             let (mut free, mut total) = (0u64, 0u64);
             GetDiskFreeSpaceExW(&root, Some(&mut free), Some(&mut total), None).ok()?;
             let mut b = [0u16; 64];

@@ -46,7 +46,7 @@ fn main() {
             }
             "icons" => {
                 for id in
-                    apps::taskbar_pins().into_iter().map(|p| p.0).chain(apps::installed().into_iter().rev().take(std::env::var("ICONS").ok().and_then(|n| n.parse().ok()).unwrap_or(24)).map(|a| a.id))
+                    apps::taskbar_pins().into_iter().map(|p| p.id).chain(apps::installed().into_iter().rev().take(std::env::var("ICONS").ok().and_then(|n| n.parse().ok()).unwrap_or(24)).map(|a| a.id))
                 {
                     let t = Instant::now();
                     println!("{id}: {:?} {:?}", apps::icon(&id, 64), t.elapsed());
@@ -107,6 +107,8 @@ fn main() {
                     let t = Instant::now();
                     let r = files::search(q, 8);
                     println!("{q}: {:?} in {:?}", r.map(|v| v.len()), t.elapsed());
+                    let t = Instant::now();
+                    println!("  elsewhere: {} in {:?}", files::elsewhere(q, 8).len(), t.elapsed());
                 }
             }
             "tidy" => util::give_back(),
