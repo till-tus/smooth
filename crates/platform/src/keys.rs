@@ -100,14 +100,8 @@ impl Machine {
             return;
         }
         self.win &= h.win;
-        // The hook can start, or regain access to the foreground, halfway through Alt+Tab.
-        if vk == VK_TAB.0 && h.alt {
-            self.alt = true;
-            self.shift = h.shift;
-        } else {
-            self.alt &= h.alt;
-            self.shift &= h.shift;
-        }
+        self.alt &= h.alt;
+        self.shift &= h.shift;
         if !h.ctrl {
             self.down[VK_LCONTROL.0 as usize] = false;
             self.down[VK_RCONTROL.0 as usize] = false;
@@ -259,8 +253,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
                         SNIP.store(GetTickCount64(), Relaxed);
                     }
-                    let alt = held(VK_MENU) || v == VK_TAB && k.flags.contains(LLKHF_ALTDOWN);
-                    m.agree(k.vkCode as u16, Held { win: held(VK_LWIN) || held(VK_RWIN), alt, shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) });
+                    m.agree(k.vkCode as u16, Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) });
                     if on.switching && !m.alt && !held(VK_MENU) {
                         // Alt was released where we could not see it.
                         SWITCHING.store(false, Relaxed);
@@ -377,27 +370,6 @@ mod tests {
         // Nothing else is touched when only this is on.
         let v = run(&mut Machine::default(), &On { win: false, ..ALL }, &[(LWIN, true), (0x33, true), (0x33, false), (LWIN, false)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
-    }
-    #[test]
-    fn alt_tab_after_the_hook_missed_alt_down() {
-        for shift in [false, true] {
-            let mut m = Machine::default();
-            m.agree(TAB, Held { win: false, alt: true, shift, ctrl: false });
-            assert_eq!(m.step(TAB, true, &ALL), Verdict { swallow: true, mask: false, key: Some(Key::Switch(shift)) });
-            let on = On { switching: true, ..ALL };
-            assert!(m.step(TAB, false, &on).swallow);
-            assert_eq!(m.step(ALT, false, &on), Verdict { swallow: false, mask: true, key: Some(Key::SwitchDone) });
-        }
-    }
-    #[test]
-    fn tab_stays_with_windows_after_a_missed_release_or_when_disabled() {
-        let mut m = Machine::default();
-        m.step(ALT, true, &ALL);
-        m.agree(TAB, Held { win: false, alt: false, shift: false, ctrl: false });
-        assert_eq!(m.step(TAB, true, &ALL), Verdict::default());
-        assert_eq!(m.step(TAB, false, &ALL), Verdict::default());
-        m.agree(TAB, Held { win: false, alt: true, shift: false, ctrl: false });
-        assert_eq!(m.step(TAB, true, &On { alt_tab: false, ..ALL }), Verdict::default());
     }
     #[test]
     fn alt_tab() {
