@@ -77,11 +77,14 @@ unsafe extern "system" fn keys(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 // Other applications set their own cursor on mouse movement. Cover the virtual desktop
 // with a window that receives WM_SETCURSOR but has no surface to affect GetPixel.
 fn eyedropper() -> Result<HWND> {
+    unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        unsafe { DefWindowProcW(h, msg, w, l) }
+    }
     unsafe {
         let hi = GetModuleHandleW(None)?;
         let name = w!("Smooth.Eyedropper");
         let cursor = LoadCursorW(Some(hi.into()), w!("EYEDROPPER")).or_else(|_| LoadCursorW(None, IDC_CROSS))?;
-        let wc = WNDCLASSW { lpfnWndProc: Some(DefWindowProcW), hInstance: hi.into(), lpszClassName: name, hCursor: cursor, ..Default::default() };
+        let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: name, hCursor: cursor, ..Default::default() };
         RegisterClassW(&wc);
         let window = CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
