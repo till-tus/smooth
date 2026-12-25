@@ -12,7 +12,28 @@ const PAD: f32 = 16.0;
 const TRAY_COLS: usize = 8;
 
 fn tray(st: &State) -> Vec<usize> {
-    st.tray.iter().enumerate().filter(|(_, i)| !i.hidden && !i.of_windows() && i.image.is_some()).map(|(i, _)| i).collect()
+    st.tray.iter().enumerate().filter(|(_, i)| i.available()).map(|(i, _)| i).collect()
+}
+
+fn tray_label(st: &State, i: usize) -> String {
+    let tip = &st.tray[i].tip;
+    if tip.is_empty() {
+        tr("App in the background").to_string()
+    } else {
+        tip.replace(['\r', '\n'], " ")
+    }
+}
+
+pub(super) fn toggle_pin(key: String) -> Act {
+    Act::Set(Rc::new(move |cfg| cfg.bar.toggle_tray_pin(&key)))
+}
+
+pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
+    let tip = tray_label(ui.st, i);
+    let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
+    s.alt = Act::TrayMenu(i);
+    s.tip = Some(tip);
+    ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     if !st.cfg.general.brightness {
@@ -23,7 +44,7 @@ fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
 
 #[test]
 fn brightness_never_controls_a_different_screen() {
-    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
+    let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
     let mut st = State::new(Default::default(), look);
     let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     st.screens.push(smooth_platform::power::Screen { monitor: 2, level: 0.5 });
@@ -42,6 +63,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
             PAD * 2.0 + 2.0 * 62.0 + 8.0 + 12.0 + sliders * 48.0 + 2.0 * 66.0 + 8.0 + 12.0 + if n > 0.0 { 28.0 + n * 42.0 + 8.0 } else { 0.0 } + 36.0
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
+        Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
         Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
@@ -52,6 +74,16 @@ pub fn draw(ui: &mut Ui, q: Quick) {
     let a = ui.p.area().inset(PAD, PAD);
     match q {
         Quick::Main => main(ui, a),
+        Quick::Tray => {
+            let mut a = a;
+            head(ui, &mut a, tr("Show on the bar"), None);
+            let n = tray(ui.st).len();
+            if n == 0 {
+                ui.center(tr("No tray icons"), a, 13.0, 400, ui.c.dim);
+            } else {
+                ui.out.body = Some((a, n as f32 * 46.0));
+            }
+        }
         Quick::Wifi => wifi(ui, a),
         Quick::Bluetooth => bluetooth(ui, a),
         Quick::Sound => {
@@ -187,16 +219,14 @@ fn main(ui: &mut Ui, mut a: Rect) {
     }
     let icons = tray(st);
     if !icons.is_empty() {
-        ui.text(tr("In the background"), a.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
+        let mut heading = a.cut_top(28.0).inset(4.0, 0.0);
+        let label = tr("Pin icons");
+        let width = ui.p.measure(label, 13.0, 600) + 40.0;
+        ui.button(heading.cut_right(width), Some(g::PIN), label, Kind::Normal, Act::Open(What::Quick(Quick::Tray)));
+        ui.text(tr("In the background"), heading, 12.5, 600, c.dim);
         for row in icons.chunks(TRAY_COLS) {
             for (i, r) in row.iter().zip(a.cut_top(42.0).columns(TRAY_COLS, 0.0)) {
-                let t = &st.tray[*i];
-                let q = r.center(38.0, 38.0);
-                let tip = if t.tip.is_empty() { tr("App in the background").to_string() } else { t.tip.replace(['\r', '\n'], " ") };
-                let s = ui.spot(q, &tip, 11.0, Act::Tray(*i));
-                s.alt = Act::TrayMenu(*i);
-                s.tip = Some(tip);
-                ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
+                tray_icon(ui, *i, r.center(38.0, 38.0));
             }
         }
         a.cut_top(8.0);
@@ -332,6 +362,21 @@ pub fn body(ui: &mut Ui, q: Quick) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
     match q {
+        Quick::Tray => {
+            for i in tray(st) {
+                let r = a.cut_top(46.0).inset(0.0, 2.0);
+                let key = st.tray[i].pin_key.clone();
+                let label = tray_label(st, i);
+                let on = st.cfg.bar.tray_pins.contains(&key);
+                ui.p.fill(r, 13.0, c.card);
+                ui.toggle(r, 12.0, 13.0, on, &label, toggle_pin(key));
+                let mut row = r.inset(12.0, 0.0);
+                ui.picture(&IconRef::File(format!("tray:{i}")), row.cut_left(22.0).center(16.0, 16.0));
+                row.cut_left(10.0);
+                row.cut_right(54.0);
+                ui.text(&label, row, 13.0, 500, c.text);
+            }
+        }
         Quick::Wifi => {
             for w in &st.net.networks {
                 let r = a.cut_top(48.0).inset(0.0, 2.0);
@@ -430,7 +475,7 @@ mod tests {
 
     #[test]
     fn mixer_keeps_volume_and_tray_in_place() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
         let mut st = State::new(Default::default(), look);
         let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let closed = size(&st, ctx, Quick::Main);
