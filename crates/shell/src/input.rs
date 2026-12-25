@@ -892,6 +892,14 @@ impl App {
     }
     /// After repainting: places have new numbers or are gone, and pages may be new.
     pub fn check_focus(&mut self) {
+        // A list changed under its chrome: a place kept by number would be another control.
+        let swapped: Vec<(isize, Slot)> = self.screens.iter_mut().flat_map(|s| s.swapped().into_iter().map(move |slot| (s.input, slot))).collect();
+        if self.focus.is_some_and(|f| swapped.contains(&(f.0, f.1))) {
+            self.show_focus(None);
+        }
+        if self.hover.is_some_and(|h| swapped.contains(&(h.0, h.1))) {
+            self.hover = None;
+        }
         if std::mem::take(&mut self.focus_tray) && self.panel() == Some(&What::Quick(Quick::Main)) && self.shown.menu.is_none() {
             if let Some((n, slot)) = self.front() {
                 let p = self.screens[n].surface(slot).and_then(|s| first_tray(s.page.order().into_iter().filter_map(|p| Some((p, &s.page.spot(p)?.act)))));

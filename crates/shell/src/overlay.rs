@@ -530,6 +530,26 @@ impl Overlay {
         }
     }
 
+    /// The places whose list changed under its chrome since anyone asked.
+    pub fn swapped(&mut self) -> Vec<Slot> {
+        let mut out = vec![];
+        for (i, s) in &mut self.bar {
+            if std::mem::take(&mut s.swapped) {
+                out.push(Slot::Bar(*i));
+            }
+        }
+        for (slot, s) in [(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Menu, &mut self.menu)] {
+            if let Some(s) = s {
+                if std::mem::take(&mut s.swapped) {
+                    out.push(slot);
+                }
+            }
+        }
+        for s in [&mut self.tip, &mut self.cargo].into_iter().flatten() {
+            s.swapped = false;
+        }
+        out
+    }
     pub fn surface(&self, s: Slot) -> Option<&Surface> {
         match s {
             Slot::Menu => self.menu.as_ref(),

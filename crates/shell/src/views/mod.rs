@@ -98,23 +98,56 @@ pub fn topics(w: &What) -> u32 {
     }
 }
 
-/// While this stays the same a change is painted in place; when it differs, the content cross-fades.
-pub fn key(st: &State, w: &What) -> String {
-    use smooth_core::config::Island as I;
-    match w {
-        What::Island(I::Pill) => match st.pill() {
-            Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
-            Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
-            Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
-            p => format!("{p:?}"),
-        },
-        What::Island(i) => format!("{i:?}"),
-        What::Home => format!("home{:?}{}", st.tab, st.month),
-        What::Clips => format!("clips{:?}", st.sort),
-        What::Start => format!("start{}", st.draft(Field::Search).is_empty()),
-        What::Update => format!("update{:?}", std::mem::discriminant(&st.update.stage)),
-        w => format!("{w:?}"),
+/// What a surface is, in two parts: the panel around the list, and the list in it. The month
+/// in Home is in neither: opening it only makes the panel taller, painted in place.
+pub struct Key {
+    shell: String,
+    content: String,
+}
+
+/// How much of a surface a change replaces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    /// The same list: paint in place.
+    InPlace,
+    /// The same panel, another list in it: the chrome stays, only the list cross-fades.
+    Content,
+    /// Another panel: the whole page cross-fades.
+    Page,
+}
+
+pub fn change(old: &Key, new: &Key) -> Change {
+    if old.shell != new.shell {
+        Change::Page
+    } else if old.content != new.content {
+        Change::Content
+    } else {
+        Change::InPlace
     }
+}
+
+pub fn key(st: &State, w: &What) -> Key {
+    use smooth_core::config::Island as I;
+    let (shell, content) = match w {
+        What::Island(I::Pill) => (
+            match st.pill() {
+                Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
+                Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
+                Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
+                p => format!("{p:?}"),
+            },
+            String::new(),
+        ),
+        What::Island(i) => (format!("{i:?}"), String::new()),
+        What::Home => ("home".into(), format!("{:?}", st.tab)),
+        What::Clips => ("clips".into(), format!("{:?}", st.sort)),
+        // The results are chrome, not a list, and the panel changes size: a page change.
+        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
+        What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
+        What::Settings(p) => ("settings".into(), format!("{p:?}")),
+        w => (format!("{w:?}"), String::new()),
+    };
+    Key { shell, content }
 }
 
 /// Size in units of the interface, before scaling.
@@ -196,5 +229,28 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Update => update::body(ui),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_the_list_changes_under_the_same_chrome() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false };
+        let mut st = State::new(Default::default(), look);
+        let home = key(&st, &What::Home);
+        st.tab = Tab::Todo;
+        let todo = key(&st, &What::Home);
+        assert_eq!(change(&home, &todo), Change::Content);
+        st.month = true;
+        assert_eq!(change(&todo, &key(&st, &What::Home)), Change::InPlace);
+        assert_eq!(change(&key(&st, &What::Settings(Page::General)), &key(&st, &What::Settings(Page::Look))), Change::Content);
+        let clips = key(&st, &What::Clips);
+        st.sort = smooth_core::stash::Sort::Pictures;
+        assert_eq!(change(&clips, &key(&st, &What::Clips)), Change::Content);
+        assert_eq!(change(&key(&st, &What::Quick(Quick::Main)), &key(&st, &What::Quick(Quick::Wifi))), Change::Page);
+        assert_eq!(change(&key(&st, &What::Welcome(0)), &key(&st, &What::Welcome(1))), Change::Page);
+        assert_eq!(change(&home, &key(&st, &What::Settings(Page::General))), Change::Page);
     }
 }
