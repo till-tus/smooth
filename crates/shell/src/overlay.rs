@@ -682,6 +682,10 @@ impl Overlay {
     pub fn keep_off(&mut self, st: &State, on: bool) {
         if std::mem::replace(&mut self.kept_off, on) != on {
             self.mask(st);
+            // Returning from full screen can leave the auto-hidden bar in Gone.
+            if !on && self.side == Side::Gone {
+                win::raise(self.input);
+            }
         }
     }
     /// The pointer touches the edge where the bar is hidden: answer at once.

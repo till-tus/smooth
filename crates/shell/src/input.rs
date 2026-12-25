@@ -88,6 +88,12 @@ impl App {
         if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
             return;
         }
+        // A foreground change can precede the deferred window list update. Check before
+        // playing even the brief edge animation, not just when the reveal timer fires.
+        self.look_around();
+        if self.screens[n].side == Side::Here || self.covered.contains(&self.screens[n].m.id) {
+            return;
+        }
         let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
         self.screens[n].touched(&self.st, self.motion, x);
         self.after(Tick::Reveal, 30);

@@ -326,20 +326,23 @@ pub fn elevated(pid: u32) -> bool {
     }
 }
 
-fn is_fullscreen_window(class: &str, style: WINDOW_STYLE, zoomed: bool, r: RECT, q: RECT) -> bool {
-    if matches!(class, "Progman" | "WorkerW" | "Shell_TrayWnd" | "XamlExplorerHostIslandWindow" | "IslandWindow" | "Windows.UI.Core.CoreWindow" | "ForegroundStaging" | "MultitaskingViewFrame") {
-        return false;
+fn is_fullscreen_window(style: WINDOW_STYLE, zoomed: bool, client: Option<RECT>, screen: RECT, game: bool) -> bool {
+    // A borderless game or F11 window can retain the maximise bit and even a sizing frame.
+    // Give up the edge unless Windows reports a maximised desktop frame with a smaller client.
+    if game || style.contains(WS_POPUP) || !(zoomed || style.contains(WS_MAXIMIZE)) || !(style.contains(WS_THICKFRAME) || style.contains(WS_CAPTION)) {
+        return true;
     }
-    // Programs that draw their own title bar clear `WS_CAPTION`, or resize to `rcWork` without
-    // `WS_MAXIMIZE`, and while the taskbar is hidden `rcWork` is the whole screen.
-    if zoomed || style.contains(WS_MAXIMIZE) || (!style.contains(WS_POPUP) && style.contains(WS_THICKFRAME)) {
-        return false;
-    }
-    r.left <= q.left && r.top <= q.top && r.right >= q.right && r.bottom >= q.bottom
+    let Some(c) = client else { return true };
+    let (w, h) = (c.right - c.left, c.bottom - c.top);
+    w <= 0 || h <= 0 || (w >= screen.right - screen.left && h >= screen.bottom - screen.top)
 }
 
 /// The monitor a window covers completely, taskbar area included.
 pub fn fullscreen(h: isize) -> Option<isize> {
+    fullscreen_for(h, false)
+}
+
+pub fn fullscreen_for(h: isize, game: bool) -> Option<isize> {
     unsafe {
         let w = hwnd(h);
         if h == 0 || !IsWindowVisible(w).as_bool() || cloaked(w) {
@@ -357,8 +360,18 @@ pub fn fullscreen(h: isize) -> Option<isize> {
         if !GetMonitorInfoW(m, &mut i).as_bool() {
             return None;
         }
+        let q = i.rcMonitor;
+        if r.left > q.left || r.top > q.top || r.right < q.right || r.bottom < q.bottom {
+            return None;
+        }
+        // IslandWindow and CoreWindow can also host full-screen apps.
+        if matches!(class(w).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "XamlExplorerHostIslandWindow" | "ForegroundStaging" | "MultitaskingViewFrame") {
+            return None;
+        }
         let style = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32);
-        is_fullscreen_window(&class(w), style, IsZoomed(w).as_bool(), r, i.rcMonitor).then_some(m.0 as isize)
+        let mut client = RECT::default();
+        let client = GetClientRect(w, &mut client).ok().map(|_| client);
+        is_fullscreen_window(style, IsZoomed(w).as_bool(), client, q, game).then_some(m.0 as isize)
     }
 }
 /// Does what is visible of a window reach into this part of a monitor (`left, top, right, bottom`)?
@@ -506,16 +519,35 @@ pub fn describe(exe: &str) -> String {
 mod tests {
     use super::*;
 
+    const SCREEN: RECT = RECT { left: -2560, top: 0, right: 0, bottom: 1440 };
+    const DESKTOP: RECT = RECT { left: 0, top: 0, right: 2560, bottom: 1438 };
+
     #[test]
-    fn borderless_maximised_windows_are_not_full_screen() {
-        let screen = RECT { left: 0, top: 0, right: 2560, bottom: 1600 };
-        let over = RECT { left: -7, top: -7, right: 2567, bottom: 1607 };
-        assert!(is_fullscreen_window("Chrome_WidgetWin_1", WS_POPUP, false, screen, screen));
-        assert!(is_fullscreen_window("UnityWndClass", WINDOW_STYLE(0), false, screen, screen));
-        assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZE, true, over, screen));
-        assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_POPUP | WS_THICKFRAME | WS_MAXIMIZE, true, screen, screen));
-        assert!(!is_fullscreen_window("Chrome_WidgetWin_1", WS_THICKFRAME, false, screen, screen));
-        assert!(!is_fullscreen_window("IslandWindow", WS_POPUP, false, screen, screen));
-        assert!(!is_fullscreen_window("Windows.UI.Core.CoreWindow", WS_POPUP, false, screen, screen));
+    fn maximised_desktop_frames_leave_the_edge_available() {
+        for style in [WS_THICKFRAME, WS_CAPTION | WS_THICKFRAME] {
+            assert!(!is_fullscreen_window(style | WS_MAXIMIZE, true, Some(DESKTOP), SCREEN, false));
+            assert!(is_fullscreen_window(style | WS_MAXIMIZE, true, Some(DESKTOP), SCREEN, true));
+        }
+    }
+
+    #[test]
+    fn full_client_keeps_the_edge_even_with_maximise_or_resize_bits() {
+        let client = RECT { bottom: 1440, ..DESKTOP };
+        for style in [WINDOW_STYLE(0), WS_POPUP, WS_POPUP | WS_THICKFRAME, WS_THICKFRAME, WS_CAPTION | WS_THICKFRAME] {
+            for zoomed in [false, true] {
+                assert!(is_fullscreen_window(style, zoomed, Some(client), SCREEN, false));
+                assert!(is_fullscreen_window(style | WS_MAXIMIZE, zoomed, Some(client), SCREEN, false));
+            }
+        }
+    }
+
+    #[test]
+    fn ambiguous_borderless_or_unreadable_windows_keep_the_edge() {
+        for style in [WINDOW_STYLE(0), WS_POPUP, WS_POPUP | WS_THICKFRAME] {
+            assert!(is_fullscreen_window(style | WS_MAXIMIZE, true, Some(DESKTOP), SCREEN, false));
+        }
+        assert!(is_fullscreen_window(WS_THICKFRAME, false, Some(DESKTOP), SCREEN, false));
+        assert!(is_fullscreen_window(WS_THICKFRAME, true, None, SCREEN, false));
+        assert!(is_fullscreen_window(WS_THICKFRAME, true, Some(RECT::default()), SCREEN, false));
     }
 }

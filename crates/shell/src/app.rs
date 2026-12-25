@@ -1220,6 +1220,14 @@ impl App {
     pub fn look_around(&mut self) {
         let front = wins::foreground();
         let mut covered: Vec<isize> = vec![];
+        let known_game = |w: &wins::Win| {
+            let exe = w.exe.to_lowercase();
+            exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| !e.is_empty() && exe.ends_with(&e.to_lowercase()))
+        };
+        let known = self.st.wins.iter().find(|w| w.hwnd == front).is_some_and(known_game);
+        let d3d = wins::game_running();
+        let front_full = wins::fullscreen_for(front, known || d3d);
+        let game = self.st.cfg.games.step_aside && (d3d || known && front_full.is_some());
         self.reached.clear();
         for s in &self.screens {
             let reaches = |w: &wins::Win| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
@@ -1227,16 +1235,11 @@ impl App {
                 self.reached.push(s.m.id);
             }
             // What is in front on that screen decides, not only what has the keyboard.
-            let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized).map(|w| w.hwnd);
-            if [Some(front), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id)) {
+            let top = self.st.wins.iter().find(|w| w.monitor == s.m.id && !w.minimized);
+            if game || front_full == Some(s.m.id) || top.is_some_and(|w| w.hwnd != front && wins::fullscreen_for(w.hwnd, known_game(w)) == Some(s.m.id)) {
                 covered.push(s.m.id);
             }
         }
-        let game = self.st.cfg.games.step_aside && !covered.is_empty() && {
-            let exe = self.st.wins.iter().find(|w| w.hwnd == front).map(|w| w.exe.to_lowercase()).unwrap_or_default();
-            let known = exe.contains("\\steamapps\\common\\") || self.st.cfg.games.exes.iter().any(|e| exe.ends_with(&e.to_lowercase()));
-            wins::fullscreen(front).is_some() && known || wins::game_running()
-        };
         if game != self.game {
             self.game = game;
             if game {
@@ -1254,7 +1257,7 @@ impl App {
             // Shown by the pointer at the edge; hidden again once the pointer is elsewhere.
             let near = !covered.contains(&m) && self.screens.iter().any(|s| s.m.id == m && self.near(s));
             let busy = self.shown.panel.is_some() || self.shown.menu.is_some() || !matches!(self.grab, crate::input::Grab::None);
-            if !near && !busy {
+            if covered.contains(&m) || !near && !busy {
                 self.revealed = None;
             } else {
                 self.after(Tick::Look, 400);
@@ -1286,10 +1289,10 @@ impl App {
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
             let side = Side::of(Scene {
                 away,
-                revealed: self.revealed == Some(id),
+                revealed: !full && self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo,
-                news: pointed || shot || self.news(full),
+                news: !full && (pointed || shot || self.news()),
             });
             if s.side != side {
                 let from = self.along(&self.screens[n]);
@@ -1301,14 +1304,14 @@ impl App {
             }
         }
     }
-    /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
-    fn news(&self, full: bool) -> bool {
+    /// Passive notifications never bring the pill over full-screen content.
+    fn news(&self) -> bool {
         let (st, now) = (&self.st, Instant::now());
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now) || shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
